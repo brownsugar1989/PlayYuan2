@@ -1,5 +1,5 @@
 // 照片切切樂 後端（Cloudflare Worker + D1 + R2）
-const DAY = 86400, TTL = 30 * DAY, LIM = { o: 10, b: 2 }, MAX_BYTES = 1_500_000;
+const DAY = 86400, TTL = 30 * DAY, LIM = { o: 10, b: 2, m: 3 }, MAX_BYTES = 1_500_000;
 const enc = new TextEncoder();
 const now = () => Math.floor(Date.now() / 1000);
 const b64u = b => btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
@@ -11,8 +11,7 @@ async function hmac(env, msg) {
   return b64u(await crypto.subtle.sign('HMAC', k, enc.encode(msg)));
 }
 // 只允許建立者網頁的來源跨網域呼叫管理 API
-const originOf = u => { try { return new URL(u).origin; } catch (e) { return ''; } }; // 容許 ALLOWED_ORIGIN 寫成含路徑或結尾斜線的網址
-const cors = (env, req) => { const o = req.headers.get('Origin'); return o && o === originOf(env.ALLOWED_ORIGIN) ? { 'Access-Control-Allow-Origin': o, 'Access-Control-Allow-Headers': 'Authorization,Content-Type', 'Access-Control-Allow-Methods': 'GET,POST,PUT,DELETE,OPTIONS', Vary: 'Origin' } : {}; };
+const cors = (env, req) => { const o = req.headers.get('Origin'); return o && o === env.ALLOWED_ORIGIN ? { 'Access-Control-Allow-Origin': o, 'Access-Control-Allow-Headers': 'Authorization,Content-Type', 'Access-Control-Allow-Methods': 'GET,POST,PUT,DELETE,OPTIONS', Vary: 'Origin' } : {}; };
 const json = (env, req, data, status = 200) => new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...cors(env, req) } });
 
 export default {
@@ -21,7 +20,11 @@ export default {
     if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors(env, req) });
     try {
       if (!env.SIGN_SECRET && (p.startsWith('/api/') || p.startsWith('/img/'))) return json(env, req, { error: 'missing_secret' }, 500); // 尚未設定 SIGN_SECRET
-      if (p.startsWith('/g/')) return playPage(env, url); // 遊玩頁
+      if (p.startsWith('/g/')) { // 遊玩頁：Assets 預設會把 /play.html 導向 /play（網址會變、編號會消失），所以在 Worker 內部跟著導向走
+        let r = await env.ASSETS.fetch(new Request(url.origin + '/play.html', req));
+        if (r.status >= 300 && r.status < 400 && r.headers.get('Location')) r = await env.ASSETS.fetch(new Request(new URL(r.headers.get('Location'), url.origin), req));
+        return r;
+      }
       if (p === '/api/games' && req.method === 'POST') return create(req, env);
       let m;
       if ((m = p.match(/^\/api\/play\/([\w-]{16,})$/))) return play(req, env, m[1]);
@@ -33,14 +36,6 @@ export default {
   },
   async scheduled(ev, env, ctx) { ctx.waitUntil(cleanup(env)); },
 };
-
-// 靜態資源預設會把 /play.html 轉址到 /play；若把轉址直接回給瀏覽器，網址會變成 /play、遊戲代碼就不見了，所以在這裡內部跟隨轉址
-async function playPage(env, url) {
-  let r = await env.ASSETS.fetch(new Request(url.origin + '/play.html'));
-  for (let i = 0; i < 3 && r.status >= 300 && r.status < 400 && r.headers.get('Location'); i++)
-    r = await env.ASSETS.fetch(new Request(new URL(r.headers.get('Location'), url.origin)));
-  return r;
-}
 
 async function create(req, env) {
   const b = await req.json().catch(() => ({}));
@@ -69,7 +64,7 @@ async function play(req, env, id) {
   const g = await env.DB.prepare('SELECT * FROM games WHERE play_id=?').bind(id).first();
   if (!g || g.expires_at < now()) return json(env, req, { error: 'gone' }, 410);
   await touch(env, g);
-  return json(env, req, { title: g.title, items: await photoList(env, id, 'o'), bombs: await photoList(env, id, 'b') });
+  return json(env, req, { title: g.title, items: await photoList(env, id, 'o'), bombs: await photoList(env, id, 'b'), bosses: await photoList(env, id, 'm') });
 }
 
 async function img(env, url, pid, fid) {
@@ -88,7 +83,7 @@ async function manage(req, env, url, p) {
   const sub = p.slice('/api/manage'.length), id = g.play_id, M = req.method;
   if (sub === '' && M === 'GET') {
     await touch(env, g);
-    return json(env, req, { playUrl: `${env.PUBLIC_PLAY_BASE}/g/${id}`, title: g.title, hasEmail: !!g.email, expiresAt: g.expires_at, items: await photoList(env, id, 'o'), bombs: await photoList(env, id, 'b') });
+    return json(env, req, { playUrl: `${env.PUBLIC_PLAY_BASE}/g/${id}`, title: g.title, hasEmail: !!g.email, expiresAt: g.expires_at, items: await photoList(env, id, 'o'), bombs: await photoList(env, id, 'b'), bosses: await photoList(env, id, 'm') });
   }
   if (sub === '' && M === 'PUT') { const b = await req.json().catch(() => ({})); await env.DB.prepare('UPDATE games SET title=? WHERE play_id=?').bind(String(b.title || '').slice(0, 60), id).run(); await touch(env, g); return json(env, req, { ok: 1 }); }
   if (sub === '' && M === 'DELETE') { await deleteGame(env, id); return json(env, req, { ok: 1 }); }

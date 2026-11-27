@@ -10,7 +10,7 @@ CREATE TABLE IF NOT EXISTS games (
 CREATE TABLE IF NOT EXISTS photos (
   id TEXT PRIMARY KEY,
   play_id TEXT NOT NULL,
-  kind TEXT NOT NULL,                -- o = 一般物件，b = 炸彈
+  kind TEXT NOT NULL,                -- o = 一般物件，b = 炸彈，m = 魔王
   position INTEGER NOT NULL,
   created_at INTEGER NOT NULL
 );

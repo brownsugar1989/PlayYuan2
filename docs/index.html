@@ -53,7 +53,7 @@ progress{width:100%;height:10px;accent-color:var(--btn)}
 <body>
 <main>
   <h1 data-name></h1>
-  <p class="mut">你的朋友，由你切片。用自己的照片做一個切水果遊戲，再把連結分享給朋友玩。</p>
+  <p class="mut">你的朋友 由你切片。用自己的照片做一個切水果遊戲，再把連結分享給朋友玩。</p>
   <div id="msg"></div>
 
   <section id="newG" class="card hide">
@@ -87,6 +87,12 @@ progress{width:100%;height:10px;accent-color:var(--btn)}
       <div id="g2" class="grid"></div>
       <label class="btn" id="add2">＋新增照片<input id="f2" type="file" accept="image/*" multiple hidden></label>
       <p class="mut">沒有上傳炸彈時使用預設炸彈。遊戲會自動為炸彈加上粗紅框。</p>
+    </div>
+    <div class="card">
+      <h2>魔王照片 <span id="c3" class="mut"></span></h2>
+      <div id="g3" class="grid"></div>
+      <label class="btn" id="add3">＋新增照片<input id="f3" type="file" accept="image/*" multiple hidden></label>
+      <p class="mut">「大魔王模式」裡出場的魔王，最多 3 張，會依序出場（也可以是同一個人的不同表情）。沒有上傳時，大魔王模式會改用物件照片當魔王。經典模式不會用到這些照片。</p>
     </div>
     <div class="card hide" id="stage">
       <h2>預覽（確認後才會上傳）</h2>
@@ -136,13 +142,13 @@ async function init() {
 async function refresh() { const r = await api('').catch(() => null); if (r && r.ok) show(await r.json()); }
 function show(d) {
   $('#newG').classList.add('hide'); $('#game').classList.remove('hide');
-  $('#gt').textContent = d.title || '我的遊戲'; counts = { o: d.items.length, b: d.bombs.length }; const ready = d.items.length > 0;
+  $('#gt').textContent = d.title || '我的遊戲'; counts = { o: d.items.length, b: d.bombs.length, m: (d.bosses || []).length }; const ready = d.items.length > 0;
   $('#pl').value = ready ? d.playUrl : ''; $('#pl').placeholder = ready ? '' : '上傳至少 1 張物件照片後才會產生'; $('#cpl').disabled = !ready;
   if (ready) $('#try').href = d.playUrl; else $('#try').removeAttribute('href'); $('#try').style.opacity = ready ? 1 : .4;
   $('#plhint').textContent = ready ? '' : '遊玩連結會在你上傳至少 1 張物件照片後出現；之後新增、刪除照片，同一個連結會自動更新。';
   $('#ml').value = location.href;
   $('#exp').textContent = '連結有效至 ' + new Date(d.expiresAt * 1000).toLocaleDateString('zh-TW') + '（有人遊玩或你修改，就會重新計 30 天）';
-  grid(1, d.items, 10); grid(2, d.bombs, 2);
+  grid(1, d.items, 10); grid(2, d.bombs, 2); grid(3, d.bosses || [], 3);
 }
 function grid(n, list, max) {
   const box = $('#g' + n); box.textContent = '';
@@ -165,15 +171,9 @@ for (const [b, i] of [['#cpl', '#pl'], ['#cml', '#ml']]) $(b).onclick = async ()
 
 $('#make').onclick = async () => {
   $('#make').disabled = true;
-  const r = await fetch(API + '/api/games', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ title: $('#title').value, email: $('#email').value }) }).catch(e => (console.error('建立失敗：連線或 CORS 錯誤', e), null));
+  const r = await fetch(API + '/api/games', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ title: $('#title').value, email: $('#email').value }) }).catch(() => null);
   $('#make').disabled = false;
-  if (!r) return say('建立失敗：無法連線到伺服器（若後端正常，多半是 Worker 的 ALLOWED_ORIGIN 沒設成 ' + location.origin + '）。', 1);
-  if (!r.ok) {
-    const e = (await r.json().catch(() => ({}))).error || '';
-    const why = { missing_secret: '後端尚未設定 SIGN_SECRET', captcha: '人機驗證失敗', server: '伺服器錯誤（請確認 D1 資料表已用 schema.sql 建立）', not_found: '找不到 API（Worker 網址可能不對）' }[e] || '錯誤代碼 ' + r.status;
-    console.error('建立失敗', r.status, e);
-    return say('建立失敗：' + why + '。', 1);
-  }
+  if (!r || !r.ok) return say('建立失敗，請稍後再試。', 1);
   const d = await r.json(); key = d.key;
   history.replaceState(null, '', '#key=' + key);
   await init(); say('建立完成！請先複製管理連結收藏起來，再上傳照片。');
@@ -187,10 +187,10 @@ $('#del').onclick = async () => {
 };
 
 // ---- 選照片 → 去背（AI／簡易）→ 手動修飾 → 預覽 → 確認上傳 ----
-let counts = { o: 0, b: 0 }; const staged = []; let uploading = false, aiBusy = false;
+let counts = { o: 0, b: 0, m: 0 }; const staged = []; let uploading = false, aiBusy = false;
 // 瀏覽器內 AI 去背：Transformers.js + MODNet（Apache-2.0）。照片不會上傳，只有模型檔從網路下載（之後存在瀏覽器快取）。
 // MODNet 是人像去背模型；要換模型只需改這裡。
-const AI = { ver: '3.8.1', ai: { name: 'AI 人像', model: 'Xenova/modnet', dtype: 'fp32', mb: '約 25 MB' }, ai2: { name: 'AI 通用', model: 'onnx-community/ISNet-ONNX', dtype: ['uint8', 'q8', 'fp16'], mb: '約 45 MB' } };
+const AI = { ver: '3.8.1', ai: { name: 'AI 人像', model: 'Xenova/modnet', dtype: 'fp32', mb: '約 25 MB' }, ai2: { name: 'AI 通用', model: 'onnx-community/ISNet-ONNX', dtype: 'int8', mb: '約 45 MB' } };
 const isAI = m => m === 'ai' || m === 'ai2', curMode = () => $('#mode').value;
 
 function outline(img, color, r) {
@@ -278,12 +278,7 @@ function getSeg(kind) { // 第一次使用才載入程式庫與模型；回傳 a
         bar('下載 ' + cfg.name + ' 模型… ' + Math.round(lo / to * 100) + '%（只需下載一次）', lo / to);
       }
     };
-    let pipe, err; // dtype 可列多個：依序嘗試，模型庫沒有該精度的檔案時換下一個
-    for (const dtype of [].concat(cfg.dtype)) {
-      try { pipe = await T.pipeline('background-removal', cfg.model, { dtype, progress_callback }); break; }
-      catch (e) { err = e; console.warn(cfg.name + ' 模型載入失敗（dtype=' + dtype + '），改試下一個', e); }
-    }
-    if (!pipe) throw err;
+    const pipe = await T.pipeline('background-removal', cfg.model, { dtype: cfg.dtype, progress_callback });
     return async (url, w, h) => { const out = await pipe(url); return alphaOf(Array.isArray(out) ? out[0] : out, w, h); };
   })().catch(e => { delete segPs[kind]; throw e; });
   return segPs[kind];
@@ -325,7 +320,7 @@ function renderStage() {
     const w = document.createElement('div'), im = new Image(), x = document.createElement('button'), eb = document.createElement('button'), tag = document.createElement('div'), st = document.createElement('div');
     w.className = 'tn big'; im.alt = '';
     im.src = (p.kind === 'b' ? outline(r.c, '#b8344a', Math.round(Math.max(r.c.width, r.c.height) * .09)) : r.c).toDataURL();
-    tag.className = 'tag'; tag.textContent = (p.kind === 'b' ? '炸彈' : '物件') + (r.tag ? '・' + r.tag : '');
+    tag.className = 'tag'; tag.textContent = ({ b: '炸彈', m: '魔王' }[p.kind] || '物件') + (r.tag ? '・' + r.tag : '');
     st.className = 'st'; st.textContent = p.aiState === 'run' ? '去背中…' : ''; p.st = st;
     x.textContent = '×'; x.setAttribute('aria-label', '移除'); x.onclick = () => { staged.splice(i, 1); renderStage(); };
     eb.textContent = '修飾'; eb.className = 'eb'; eb.setAttribute('aria-label', '手動修飾這張照片'); eb.onclick = () => openEditor(p);
@@ -335,7 +330,7 @@ function renderStage() {
 }
 async function stage(kind, files) {
   if (uploading) return say('上傳中，請稍後再加照片。', 1);
-  const lim = { o: 10, b: 2 }[kind], room = lim - counts[kind] - staged.filter(p => p.kind === kind).length;
+  const lim = { o: 10, b: 2, m: 3 }[kind], room = lim - counts[kind] - staged.filter(p => p.kind === kind).length;
   if (room <= 0) return say('已達上限。', 1);
   for (const f of files.slice(0, room)) {
     try {
@@ -426,6 +421,7 @@ $('#mode').onchange = () => {
 $('#tol').onchange = renderStage;
 $('#f1').onchange = e => { stage('o', [...e.target.files]); e.target.value = ''; };
 $('#f2').onchange = e => { stage('b', [...e.target.files]); e.target.value = ''; };
+$('#f3').onchange = e => { stage('m', [...e.target.files]); e.target.value = ''; };
 init();
 </script>
 </body>

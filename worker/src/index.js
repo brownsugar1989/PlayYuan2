@@ -1,5 +1,5 @@
 // 照片切切樂 後端（Cloudflare Worker + D1 + R2）
-const DAY = 86400, TTL = 30 * DAY, LIM = { o: 10, b: 2, m: 3 }, MAX_BYTES = 1_500_000;
+const DAY = 86400, TTL = 30 * DAY, LIM = { o: 10, b: 2, m: 1 }, MAX_BYTES = 1_500_000;
 const enc = new TextEncoder();
 const MAIL_PER_EMAIL = 2, MAIL_DAILY_CAP = 90; // 同一信箱 24 小時內最多寄幾封；全站每天最多寄幾封（Resend 免費額度每天 100 封）
 const now = () => Math.floor(Date.now() / 1000);

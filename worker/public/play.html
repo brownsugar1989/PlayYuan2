@@ -36,6 +36,7 @@ canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none;displa
 #stamp{position:absolute;right:-22px;bottom:-16px;font-size:20px;font-weight:700;letter-spacing:.12em;line-height:1.3;color:#b03040;border:4px solid #b03040;border-radius:6px;padding:0 9px;background:#b030401f;box-shadow:inset 0 0 0 2px #b0304055;-webkit-text-stroke:0;text-shadow:none;transform:rotate(-13deg);opacity:0;pointer-events:none}
 #modes,#blades{display:flex;gap:8px;justify-content:center;align-items:center}#blades i{font-style:normal;font-size:14px;opacity:.8;margin-right:2px}
 .ov .bb,.ov .mb{font-size:17px;padding:6px 22px;background:transparent;color:var(--ink);border:2px solid var(--btn);box-shadow:none}
+.ov .bb small{font-size:11px;font-weight:400;margin-left:3px;opacity:.85}
 .ov .bb.on,.ov .mb.on{background:var(--btn);color:#2a1d18}
 #best{min-height:1.4em;font-size:17px;font-weight:700;letter-spacing:.04em;color:#e6c98a;text-shadow:0 2px 0 #1f1511}#best.new{color:#ffd24a;font-size:20px;animation:rec .6s cubic-bezier(.2,.9,.3,1.3) both}@keyframes rec{0%{opacity:0;transform:scale(.4) rotate(-6deg)}100%{opacity:1;transform:none}}
 #stamp.on{animation:stamp .45s cubic-bezier(.2,.9,.3,1.2) forwards}
@@ -69,7 +70,7 @@ button:focus-visible{outline:3px solid var(--ink);outline-offset:3px}
 <div id="ov" class="ov">
   <h1><span id="t" data-name></span><span id="stamp">DEAD</span></h1>
   <p id="m">滑動手指或按住滑鼠拖曳，切開飛出的物件。避開紅框炸彈，別讓物件掉出畫面。</p>
-  <div id="blades"><i>刀刃</i><button class="bb on" data-blade="knife">基礎</button><button class="bb" data-blade="mallet">木拍</button></div>
+  <div id="blades"><i>刀刃</i><button class="bb on" data-blade="knife">基礎<small>(推薦)</small></button><button class="bb" data-blade="mallet">木拍</button></div>
   <div id="modes"><button class="mb on" data-mode="classic">經典</button><button class="mb" data-mode="boss">大魔王</button></div>
   <div id="best"></div>
   <button id="go">開始遊戲</button>
@@ -163,15 +164,16 @@ let M=Classic; // 目前的模式規則（經典／大魔王）
 let bossImgs=[],B=null;
 const Boss={
   lives:3,missPenalty:0,bombPenalty:1,perCut:50,
-  hp0:36,hpStep:10,hpMax:120,  // 第一隻魔王的血量、之後每隻增加多少、血量上限
-  time0:35,                    // 每隻魔王的時限（秒）；超過魔王逃走，扣 1 命
+  hp0:18,hpStep:5,hpMax:50,    // 第一隻魔王的血量、之後每隻增加多少、血量上限
+  time0:20,                    // 每隻魔王的時限（秒）；超過魔王逃走，扣 1 命
+  gap0:7,gapAfter:14,gapEscape:10, // 魔王出現前的等待（秒）：遊戲開始後、打倒魔王後、魔王逃走後。等待期間照常出現物件和炸彈
   hitScore:10,hitCd:.16,       // 打中一下的得分；兩下之間的最短間隔（秒），越小越容易打
   healEvery:3,                 // 每擊敗幾隻魔王回復 1 命（0 = 不回復）
   bonus:n=>Classic.bonus(n),
   ramp:()=>Math.min(1,.1+((S.lvl||1)-1)*.12),
-  interval:()=>Math.max(1.8,3.4-((S.lvl||1)-1)*.2), // 小怪（一般物件）出現的間隔
-  bombChance:()=>0,sideChance:()=>.12,topChance:()=>.04,extraChance:()=>.08,speed:()=>.8, // 炸彈由魔王丟，不隨小怪出現
-  init(){B=null;S.lvl=0;S.kills=0;S.gap=.8;},
+  interval:()=>B?Math.max(2,3.4-((S.lvl||1)-1)*.2):1.4, // 魔王在場時小怪稀疏，魔王不在場時像經典模式一樣出物件
+  bombChance:()=>B?0:.1,sideChance:()=>.12,topChance:()=>.04,extraChance:()=>B?.08:.3,speed:()=>B?.8:.95, // 魔王在場時，炸彈由魔王丟
+  init(){B=null;S.lvl=0;S.kills=0;S.gap=this.gap0;},
   start(){
     S.lvl++;const pool=bossImgs.length?bossImgs:items,img=pool[(S.lvl-1)%pool.length],px=Math.min(itemSize(img)*2.4,W*.78,H*.4),max=Math.min(this.hpMax,this.hp0+this.hpStep*(S.lvl-1));
     B={img,px,s:px/Math.max(img.width,img.height),x:W/2,y:-px,kx:0,ky:0,hp:max,max,time:this.time0,tt:0,st:'in',t:0,cd:0,fl:0,atk:2.2,ph:rnd(0,6.28),rot:0};
@@ -184,7 +186,7 @@ const Boss={
       tx=W/2+Math.sin(B.ph+B.tt*.9*mul)*(W/2-B.px*.5-12),ty=H*.36+Math.sin(B.tt*1.3*mul+1)*H*.05;
     B.rot=Math.sin(B.tt*2.2*mul)*.07;
     if(B.st==='in'){const k=Math.min(1,B.t/1.1),e=1-Math.pow(1-k,3);B.x=tx;B.y=-B.px+(ty+B.px)*e;if(k>=1)B.st='fight';return;}
-    if(B.st==='out'){B.y-=H*1.2*dt;if(B.y<-B.px){B=null;S.gap=1.4;}return;}
+    if(B.st==='out'){B.y-=H*1.2*dt;if(B.y<-B.px){B=null;S.gap=Boss.gapEscape;}return;}
     B.x=tx;B.y=ty;B.time-=dt;
     if(B.time<=0){B.st='out';pop(W/2,H*.45,'魔王逃走了…',1);beep(120,.3,.1);loseLife(1);return;}
     B.atk-=dt;if(B.atk<=0){this.throwBomb();B.atk=Math.max(.8,(r>.5?2.8:r>.25?1.9:1.2)-(S.lvl-1)*.08);} // 血量越少，炸彈越頻繁
@@ -200,7 +202,7 @@ const Boss={
     if(B.hp<=0)this.defeat(ang);
   },
   defeat(ang){
-    const b=B;B=null;S.kills++;S.gap=2.2;const bonus=300+100*S.lvl+Math.ceil(Math.max(0,b.time))*10;S.score+=bonus; // 擊敗獎勵 + 剩餘時間獎勵
+    const b=B;B=null;S.kills++;S.gap=this.gapAfter;const bonus=300+100*S.lvl+Math.ceil(Math.max(0,b.time))*10;S.score+=bonus; // 擊敗獎勵 + 剩餘時間獎勵
     for(const side of [1,-1]){const n=ang+side*Math.PI/2;pieces.push({img:b.img,s:b.s,x:b.x,y:b.y,rot:b.rot,vr:side*rnd(.6,1.6),la:ang-b.rot,side,vx:Math.cos(n)*U*1.3,vy:Math.sin(n)*U*1.3-U*.5});}
     for(let i=0;i<5;i++)Theme.burst(b.x+rnd(-.4,.4)*b.px,b.y+rnd(-.4,.4)*b.px,rnd(0,6.28));
     shake=.6;beep(520,.15,.1);setTimeout(()=>beep(660,.15,.1),120);setTimeout(()=>beep(880,.3,.1),240);buzz([60,40,120]);
@@ -223,9 +225,9 @@ const Boss={
       ctx.fillStyle='#1f1511';rr(x-3,y-3,w+6,h+6,13);ctx.fill();ctx.fillStyle='#4a2a26';rr(x,y,w,h,10);ctx.fill();
       if(r>0){const g=ctx.createLinearGradient(x,0,x+w,0);g.addColorStop(0,'#c8283f');g.addColorStop(1,r<.3?'#ff6a3a':'#f2a65a');ctx.fillStyle=g;rr(x,y,Math.max(h,w*r),h,10);ctx.fill();
         ctx.fillStyle='rgba(255,255,255,.22)';rr(x+4,y+3,Math.max(h-8,w*r-8),5,3);ctx.fill();}
-      ctx.font=`700 13px ${F}`;ctx.lineWidth=4;ctx.strokeStyle='#1f1511';ctx.fillStyle='#fff1dc';ctx.textBaseline='middle';
+      ctx.font=`700 15px ${F}`;ctx.lineWidth=4;ctx.strokeStyle='#1f1511';ctx.fillStyle='#fff1dc';ctx.textBaseline='middle';
       ctx.textAlign='left';ctx.strokeText('BOSS '+S.lvl,x+10,y+h/2+1);ctx.fillText('BOSS '+S.lvl,x+10,y+h/2+1);
-      const ts=Math.ceil(Math.max(0,B.time))+'s';ctx.textAlign='right';ctx.fillStyle=B.time<=8?'#ff8a7a':'#fff1dc';ctx.strokeText(ts,x+w-10,y+h/2+1);ctx.fillText(ts,x+w-10,y+h/2+1);
+      const ts=Math.ceil(Math.max(0,B.time))+'s';ctx.textAlign='right';ctx.fillStyle=B.time<=5?'#ff6a5a':'#fff1dc';ctx.strokeText(ts,x+w-10,y+h/2+1);ctx.fillText(ts,x+w-10,y+h/2+1);
       if(B.st==='in'){const a=Math.min(1,B.t/.25,(1.2-B.t)/.35),k=1+.4*Math.max(0,1-B.t/.2);ctx.globalAlpha=Math.max(0,a);ctx.textAlign='center';ctx.textBaseline='alphabetic';
         ctx.translate(W/2,H*.64);ctx.scale(k,k);ctx.font=`700 54px ${F}`;ctx.lineWidth=12;ctx.fillStyle='#ffd24a';ctx.strokeText('BOSS '+S.lvl,0,0);ctx.fillText('BOSS '+S.lvl,0,0);
         ctx.font=`700 22px ${F}`;ctx.lineWidth=7;ctx.fillStyle='#fff1dc';ctx.strokeText('魔王降臨！',0,34);ctx.fillText('魔王降臨！',0,34);}}
@@ -360,16 +362,14 @@ const Mallet={
     t.setTransform(1,0,0,1,0,0);t.globalCompositeOperation='destination-in';t.drawImage(o.img,0,0);
     ctx.save();ctx.translate(o.x,o.y);ctx.rotate(o.rot);ctx.scale(o.s,o.s);ctx.drawImage(tc,-w/2,-h/2);ctx.restore();
   },
-  draw(){ // 木拍：從左上舉起、落下敲在點擊處
+  draw(){ // 木拍（照參考圖）：長形木板，上方是寬的拍面，往下漸細成握柄，末端圓頭有小孔；握柄在下、拍面在上，微微右斜；無木紋、無孔
     for(const s of swings){
-      const d=s.t<this.windup?1.15*(1-(s.t/this.windup)**2):0,al=Math.min(1,s.t/.03)*(s.t>.18?Math.max(0,1-(s.t-.18)/.14):1),hx=U*.5,hy=-U*.95,L=Math.hypot(hx,hy),phi=Math.atan2(hy,hx)+Math.PI;
-      ctx.save();ctx.globalAlpha=al;ctx.translate(s.x+hx,s.y+hy);ctx.rotate(d);ctx.rotate(phi);ctx.lineJoin='round';
-      const hw=U*.26,hh=U*.46,gr=ctx.createLinearGradient(0,-hh,0,hh);gr.addColorStop(0,'#d9a064');gr.addColorStop(.5,'#b9783a');gr.addColorStop(1,'#8a5326');
-      ctx.fillStyle='#c18a52';ctx.strokeStyle='#1f1511';ctx.lineWidth=3;
-      ctx.beginPath();ctx.roundRect(0,-U*.055,L-hw*.3,U*.11,U*.05);ctx.fill();ctx.stroke(); // 握把
-      ctx.fillStyle='#7a4a24';ctx.fillRect(U*.12,-U*.058,U*.16,U*.116); // 握把纏繞處
-      ctx.fillStyle=gr;ctx.beginPath();ctx.roundRect(L-hw,-hh,hw*2,hh*2,U*.07);ctx.fill();ctx.stroke(); // 拍頭
-      ctx.strokeStyle='rgba(60,30,10,.35)';ctx.lineWidth=1.5;for(const k of [-.45,-.1,.3]){ctx.beginPath();ctx.moveTo(L-hw*.85,hh*k);ctx.lineTo(L+hw*.85,hh*k+U*.02);ctx.stroke();} // 木紋
+      const d=s.t<this.windup?-1.25*(1-(s.t/this.windup)**2):0,al=Math.min(1,s.t/.03)*(s.t>.18?Math.max(0,1-(s.t-.18)/.14):1),hx=U*.49,hy=U*1.36,phi=Math.atan2(-hy,-hx),u=U; // 握柄末端在點擊處的右下方；從左側往上揮到擊中位置
+      ctx.save();ctx.globalAlpha=al;ctx.translate(s.x+hx,s.y+hy);ctx.rotate(d);ctx.rotate(phi);ctx.lineJoin='round';ctx.strokeStyle='#1f1511';ctx.lineWidth=3;
+      const gr=ctx.createLinearGradient(0,-u*.25,0,u*.25);gr.addColorStop(0,'#c47a45');gr.addColorStop(.5,'#a65830');gr.addColorStop(1,'#80401f');ctx.fillStyle=gr;
+      ctx.beginPath();ctx.arc(u*.14,0,u*.125,0,6.283);ctx.fill();ctx.stroke(); // 握柄末端的圓頭
+      ctx.beginPath();ctx.moveTo(u*.18,-u*.125);ctx.bezierCurveTo(u*.4,-u*.1,u*.6,-u*.1,u*.8,-u*.115);ctx.bezierCurveTo(u*.92,-u*.125,u*.96,-u*.24,u*1.02,-u*.24);ctx.lineTo(u*1.81,-u*.24);ctx.arcTo(u*1.9,-u*.24,u*1.9,-u*.15,u*.09);ctx.lineTo(u*1.9,u*.15);ctx.arcTo(u*1.9,u*.24,u*1.81,u*.24,u*.09);ctx.lineTo(u*1.02,u*.24);ctx.bezierCurveTo(u*.96,u*.24,u*.92,u*.125,u*.8,u*.115);ctx.bezierCurveTo(u*.6,u*.1,u*.4,u*.1,u*.18,u*.125);ctx.fill();ctx.stroke(); // 握柄＋拍面（不封口，避免圓頭接縫處多一條線）
+      ctx.strokeStyle='rgba(255,226,180,.28)';ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(u*1.06,-u*.2);ctx.lineTo(u*1.82,-u*.2);ctx.stroke(); // 拍面的亮邊
       ctx.restore();}
   }
 };

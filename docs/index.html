@@ -92,8 +92,8 @@ progress{width:100%;height:10px;accent-color:var(--btn)}
     <div class="card">
       <h2>魔王照片 <span id="c3" class="mut"></span></h2>
       <div id="g3" class="grid"></div>
-      <label class="btn" id="add3">＋新增照片<input id="f3" type="file" accept="image/*" multiple hidden></label>
-      <p class="mut">「大魔王模式」裡出場的魔王，最多 3 張，會依序出場（也可以是同一個人的不同表情）。沒有上傳時，大魔王模式會改用物件照片當魔王。經典模式不會用到這些照片。</p>
+      <label class="btn" id="add3">＋新增照片<input id="f3" type="file" accept="image/*" hidden></label>
+      <p class="mut">「大魔王模式」裡出場的魔王，只能放 1 張。打倒後魔王會變得更強、再出現一次。沒有上傳時，大魔王模式會改用物件照片當魔王。經典模式不會用到這些照片。</p>
     </div>
     <div class="card hide" id="stage">
       <h2>預覽（確認後才會上傳）</h2>
@@ -149,7 +149,7 @@ function show(d) {
   $('#plhint').textContent = ready ? '' : '遊玩連結會在你上傳至少 1 張物件照片後出現；之後新增、刪除照片，同一個連結會自動更新。';
   $('#ml').value = location.href;
   $('#exp').textContent = '連結有效至 ' + new Date(d.expiresAt * 1000).toLocaleDateString('zh-TW') + '（有人遊玩或你修改，就會重新計 30 天）';
-  grid(1, d.items, 10); grid(2, d.bombs, 2); grid(3, d.bosses || [], 3);
+  grid(1, d.items, 10); grid(2, d.bombs, 2); grid(3, d.bosses || [], 1);
 }
 function grid(n, list, max) {
   const box = $('#g' + n); box.textContent = '';
@@ -331,7 +331,7 @@ function renderStage() {
 }
 async function stage(kind, files) {
   if (uploading) return say('上傳中，請稍後再加照片。', 1);
-  const lim = { o: 10, b: 2, m: 3 }[kind], room = lim - counts[kind] - staged.filter(p => p.kind === kind).length;
+  const lim = { o: 10, b: 2, m: 1 }[kind], room = lim - counts[kind] - staged.filter(p => p.kind === kind).length;
   if (room <= 0) return say('已達上限。', 1);
   for (const f of files.slice(0, room)) {
     try {

@@ -206,7 +206,7 @@ const Boss={
     for(const side of [1,-1]){const n=ang+side*Math.PI/2;pieces.push({img:b.img,s:b.s,x:b.x,y:b.y,rot:b.rot,vr:side*rnd(.6,1.6),la:ang-b.rot,side,vx:Math.cos(n)*U*1.3,vy:Math.sin(n)*U*1.3-U*.5});}
     for(let i=0;i<5;i++)Theme.burst(b.x+rnd(-.4,.4)*b.px,b.y+rnd(-.4,.4)*b.px,rnd(0,6.28));
     shake=.6;beep(520,.15,.1);setTimeout(()=>beep(660,.15,.1),120);setTimeout(()=>beep(880,.3,.1),240);buzz([60,40,120]);
-    pop(W/2,H*.5,'魔王擊破！ +'+bonus,1);
+    pop(W/2,H*.5,'+'+bonus,1);
     if(this.healEvery&&S.kills%this.healEvery===0&&S.lives<this.lives){S.lives++;pop(W/2,H*.5+36,'+1 ♥',1);}
     hud();
   },

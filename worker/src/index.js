@@ -1,6 +1,7 @@
 // 照片切切樂 後端（Cloudflare Worker + D1 + R2）
 const DAY = 86400, TTL = 30 * DAY, LIM = { o: 10, b: 2, m: 3 }, MAX_BYTES = 1_500_000;
 const enc = new TextEncoder();
+const MAIL_PER_EMAIL = 2, MAIL_DAILY_CAP = 90; // 同一信箱 24 小時內最多寄幾封；全站每天最多寄幾封（Resend 免費額度每天 100 封）
 const now = () => Math.floor(Date.now() / 1000);
 const b64u = b => btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 const rid = n => b64u(crypto.getRandomValues(new Uint8Array(n)));
@@ -45,12 +46,13 @@ async function create(req, env) {
   await env.DB.prepare('INSERT INTO games(play_id,manage_hash,title,email,created_at,expires_at) VALUES(?,?,?,?,?,?)')
     .bind(playId, await sha(key), String(b.title || '').slice(0, 60), email, t, t + TTL).run();
   const playUrl = `${env.PUBLIC_PLAY_BASE}/g/${playId}`, manageUrl = `${env.CREATOR_URL}#key=${key}`;
-  if (email) await mail(env, email, `你的${env.GAME_NAME || '面目全非'}遊戲已建立`, {
+  const canMail = !!(email && env.RESEND_API_KEY && await mailQuota(env, email));
+  if (canMail) await mail(env, email, `你的${env.GAME_NAME || '面目全非'}遊戲已建立`, {
     intro: '你的遊戲已建立完成，下面是兩個連結。',
     links: [{ label: '開始遊玩（分享給朋友）', url: playUrl }, { label: '管理遊戲（請自己收藏，不要分享）', url: manageUrl }],
     note: '連結在最後一次遊玩或修改後 30 天失效。管理連結等於你的鑰匙，遺失就無法再修改或刪除這個遊戲。',
   });
-  return json(env, req, { playUrl, manageUrl, key, expiresAt: t + TTL });
+  return json(env, req, { playUrl, manageUrl, key, expiresAt: t + TTL, mail: !email || !env.RESEND_API_KEY ? 'none' : canMail ? 'sent' : 'limited' });
 }
 
 // 滑動式 30 天：一天內最多寫入一次，避免佔用 D1 寫入額度
@@ -124,24 +126,26 @@ async function deleteGame(env, id) { // 照片與設定一併刪除
   await env.DB.batch([env.DB.prepare('DELETE FROM photos WHERE play_id=?').bind(id), env.DB.prepare('DELETE FROM games WHERE play_id=?').bind(id)]);
 }
 
-async function cleanup(env) { // 每日排程：刪除過期遊戲、到期前 3 天寄提醒
+async function cleanup(env) { // 每日排程：刪除過期遊戲與舊的寄信紀錄
   const t = now();
   const { results: old } = await env.DB.prepare('SELECT play_id FROM games WHERE expires_at<? LIMIT 200').bind(t).all();
   for (const g of old) await deleteGame(env, g.play_id);
-  const { results: soon } = await env.DB.prepare('SELECT play_id,email FROM games WHERE email IS NOT NULL AND reminded=0 AND expires_at BETWEEN ? AND ?').bind(t, t + 3 * DAY).all();
-  for (const g of soon) {
-    await mail(env, g.email, `你的${env.GAME_NAME || '面目全非'}遊戲連結即將失效`, {
-      intro: '你的遊戲連結將在 3 天內失效。',
-      links: [{ label: '打開遊戲', url: `${env.PUBLIC_PLAY_BASE}/g/${g.play_id}` }],
-      note: '有人遊玩，或你到管理頁按「延長」，就會重新計 30 天；否則照片與設定會被刪除。',
-    });
-    await env.DB.prepare('UPDATE games SET reminded=1 WHERE play_id=?').bind(g.play_id).run();
-  }
+  await mailLogTable(env); await env.DB.prepare('DELETE FROM mail_log WHERE t<?').bind(t - 2 * DAY).run();
 }
 
 async function turnstile(env, token, req) {
   const r = await fetch('https://challenges.cloudflare.com/turnstile/v0/siteverify', { method: 'POST', body: new URLSearchParams({ secret: env.TURNSTILE_SECRET, response: token || '', remoteip: req.headers.get('CF-Connecting-IP') || '' }) });
   return (await r.json()).success === true;
+}
+async function mailLogTable(env) { await env.DB.prepare('CREATE TABLE IF NOT EXISTS mail_log(email_hash TEXT NOT NULL, t INTEGER NOT NULL)').run(); }
+async function mailQuota(env, email) { // 寄信額度：同一信箱與全站每日上限，通過才記一筆並回傳 true
+  await mailLogTable(env);
+  const t = now(), since = t - DAY, h = await sha(email.toLowerCase());
+  const a = await env.DB.prepare('SELECT COUNT(*) n FROM mail_log WHERE email_hash=? AND t>?').bind(h, since).first();
+  const b = await env.DB.prepare('SELECT COUNT(*) n FROM mail_log WHERE t>?').bind(since).first();
+  if (a.n >= MAIL_PER_EMAIL || b.n >= MAIL_DAILY_CAP) return false;
+  await env.DB.prepare('INSERT INTO mail_log(email_hash,t) VALUES(?,?)').bind(h, t).run();
+  return true;
 }
 const esc = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 async function mail(env, to, subject, m) { // 選用：設定 RESEND_API_KEY 才會寄信；m = { intro, links:[{label,url}], note }

@@ -59,7 +59,8 @@ progress{width:100%;height:10px;accent-color:var(--btn)}
   <section id="newG" class="card hide">
     <h2>建立新遊戲</h2>
     <label for="title">遊戲名稱（選填）</label><input id="title" type="text" maxlength="60">
-    <label for="email">Email（選填，用來寄送管理連結與到期提醒）</label><input id="email" type="email">
+    <label for="email">Email（選填，用來寄送遊玩與管理連結）</label><input id="email" type="email">
+    <p class="mut">⚠ 同一個信箱 24 小時內最多寄 2 封。信件也可能被歸到垃圾信匣，請務必自行保存好管理連結，遺失就無法再修改或刪除遊戲。</p>
     <p class="mut">不需要註冊。建立後會得到兩個連結：給朋友的「遊玩連結」，以及只有你能用的「管理連結」。</p>
     <button id="make">建立遊戲</button>
   </section>
@@ -176,7 +177,7 @@ $('#make').onclick = async () => {
   if (!r || !r.ok) return say('建立失敗，請稍後再試。', 1);
   const d = await r.json(); key = d.key;
   history.replaceState(null, '', '#key=' + key);
-  await init(); say('建立完成！請先複製管理連結收藏起來，再上傳照片。');
+  await init(); say('建立完成！請先複製管理連結收藏起來，再上傳照片。' + (d.mail === 'sent' ? '連結也已寄到你的信箱。' : d.mail === 'limited' ? '（這個信箱今天寄信次數已達上限，沒有寄出，請務必自行收藏連結。）' : ''));
 };
 $('#renew').onclick = async () => { await api('/renew', { method: 'POST' }); refresh(); };
 $('#del').onclick = async () => {

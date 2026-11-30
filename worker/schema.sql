@@ -16,3 +16,6 @@ CREATE TABLE IF NOT EXISTS photos (
 );
 CREATE INDEX IF NOT EXISTS photos_play ON photos(play_id);
 CREATE INDEX IF NOT EXISTS games_exp ON games(expires_at);
+
+-- 寄信額度紀錄（Worker 會自動建立，這裡僅供參考）
+CREATE TABLE IF NOT EXISTS mail_log(email_hash TEXT NOT NULL, t INTEGER NOT NULL);

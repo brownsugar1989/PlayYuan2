@@ -45,7 +45,11 @@ async function create(req, env) {
   await env.DB.prepare('INSERT INTO games(play_id,manage_hash,title,email,created_at,expires_at) VALUES(?,?,?,?,?,?)')
     .bind(playId, await sha(key), String(b.title || '').slice(0, 60), email, t, t + TTL).run();
   const playUrl = `${env.PUBLIC_PLAY_BASE}/g/${playId}`, manageUrl = `${env.CREATOR_URL}#key=${key}`;
-  if (email) await mail(env, email, `你的${env.GAME_NAME || '面目全非'}連結`, `遊玩連結：${playUrl}\n管理連結：${manageUrl}\n連結在最後一次遊玩或修改後 30 天失效。`);
+  if (email) await mail(env, email, `你的${env.GAME_NAME || '面目全非'}遊戲已建立`, {
+    intro: '你的遊戲已建立完成，下面是兩個連結。',
+    links: [{ label: '開始遊玩（分享給朋友）', url: playUrl }, { label: '管理遊戲（請自己收藏，不要分享）', url: manageUrl }],
+    note: '連結在最後一次遊玩或修改後 30 天失效。管理連結等於你的鑰匙，遺失就無法再修改或刪除這個遊戲。',
+  });
   return json(env, req, { playUrl, manageUrl, key, expiresAt: t + TTL });
 }
 
@@ -126,7 +130,11 @@ async function cleanup(env) { // 每日排程：刪除過期遊戲、到期前 3
   for (const g of old) await deleteGame(env, g.play_id);
   const { results: soon } = await env.DB.prepare('SELECT play_id,email FROM games WHERE email IS NOT NULL AND reminded=0 AND expires_at BETWEEN ? AND ?').bind(t, t + 3 * DAY).all();
   for (const g of soon) {
-    await mail(env, g.email, `你的${env.GAME_NAME || '面目全非'}連結即將失效`, '遊戲連結將在 3 天內失效。有人遊玩或你到管理頁按「延長」，就會重新計 30 天；否則照片與設定會被刪除。');
+    await mail(env, g.email, `你的${env.GAME_NAME || '面目全非'}遊戲連結即將失效`, {
+      intro: '你的遊戲連結將在 3 天內失效。',
+      links: [{ label: '打開遊戲', url: `${env.PUBLIC_PLAY_BASE}/g/${g.play_id}` }],
+      note: '有人遊玩，或你到管理頁按「延長」，就會重新計 30 天；否則照片與設定會被刪除。',
+    });
     await env.DB.prepare('UPDATE games SET reminded=1 WHERE play_id=?').bind(g.play_id).run();
   }
 }
@@ -135,7 +143,20 @@ async function turnstile(env, token, req) {
   const r = await fetch('https://challenges.cloudflare.com/turnstile/v0/siteverify', { method: 'POST', body: new URLSearchParams({ secret: env.TURNSTILE_SECRET, response: token || '', remoteip: req.headers.get('CF-Connecting-IP') || '' }) });
   return (await r.json()).success === true;
 }
-async function mail(env, to, subject, text) { // 選用：設定 RESEND_API_KEY 才會寄信
+const esc = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+async function mail(env, to, subject, m) { // 選用：設定 RESEND_API_KEY 才會寄信；m = { intro, links:[{label,url}], note }
   if (!env.RESEND_API_KEY) return;
-  await fetch('https://api.resend.com/emails', { method: 'POST', headers: { Authorization: 'Bearer ' + env.RESEND_API_KEY, 'Content-Type': 'application/json' }, body: JSON.stringify({ from: env.MAIL_FROM, to, subject, text }) }).catch(() => {});
+  const name = env.GAME_NAME || '面目全非';
+  const text = [m.intro, '', ...m.links.map(l => `${l.label}：\n${l.url}\n`), m.note, '', `— ${name}`, '這是系統自動寄出的通知信，請勿直接回覆。'].join('\n');
+  const btn = (l, i) => `<tr><td style="padding:6px 0"><a href="${esc(l.url)}" style="display:block;text-align:center;padding:13px 16px;border-radius:999px;font-weight:700;text-decoration:none;${i ? 'background:#fff;color:#5a3d2b;border:2px solid #c9a97e' : 'background:#e0b98a;color:#2a1d18'}">${esc(l.label)}</a></td></tr>`;
+  const html = `<!doctype html><html><body style="margin:0;padding:24px 12px;background:#f4ece1;font-family:-apple-system,'Segoe UI','Noto Sans TC',sans-serif;color:#3b2a20">
+<table role="presentation" width="100%" style="max-width:480px;margin:0 auto;background:#fffaf3;border-radius:16px;padding:28px 24px"><tr><td>
+<h1 style="margin:0 0 14px;font-size:22px">${esc(name)}</h1>
+<p style="margin:0 0 18px;font-size:16px;line-height:1.6">${esc(m.intro)}</p>
+<table role="presentation" width="100%">${m.links.map(btn).join('')}</table>
+<p style="margin:18px 0 0;font-size:13px;line-height:1.6;color:#7a6556">${esc(m.note)}</p>
+<p style="margin:22px 0 0;font-size:12px;color:#a8998c">這是系統自動寄出的通知信，請勿直接回覆。</p>
+</td></tr></table></body></html>`;
+  await fetch('https://api.resend.com/emails', { method: 'POST', headers: { Authorization: 'Bearer ' + env.RESEND_API_KEY, 'Content-Type': 'application/json' }, body: JSON.stringify({ from: env.MAIL_FROM, to, subject, text, html }) }).catch(() => {});
 }
+
